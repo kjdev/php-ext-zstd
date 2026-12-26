@@ -138,6 +138,7 @@
     <file name="dictionary_b.phpt" role="test" />
     <file name="dictionary_boundary.phpt" role="test" />
     <file name="dictionary_named_args.phpt" role="test" />
+    <file name="dictionary_uncompress_small.phpt" role="test" />
     <file name="inc.phpt" role="test" />
     <file name="inc_comp.phpt" role="test" />
     <file name="inc_decomp.phpt" role="test" />
