@@ -464,6 +464,21 @@ ZEND_FUNCTION(zstd_compress)
     if (!zstd_check_compress_level(level)) {
         RETURN_FALSE;
     }
+    /* Keep the worst-case output allocation below one streaming buffer. */
+    if (!dict && ZSTR_LEN(input) <= 64 * 1024) {
+        size_t bound = ZSTD_compressBound(ZSTR_LEN(input));
+        zend_string *buf = zend_string_alloc(bound, 0);
+        result = ZSTD_compress(ZSTR_VAL(buf), bound, ZSTR_VAL(input),
+                               ZSTR_LEN(input), (int)level);
+        if (ZSTD_isError(result)) {
+            zend_string_release(buf);
+            ZSTD_WARNING("%s", ZSTD_getErrorName(result));
+            RETURN_FALSE;
+        }
+        buf = zend_string_truncate(buf, result, 0);
+        ZSTR_VAL(buf)[result] = '\0';
+        RETURN_STR(buf);
+    }
 
     php_zstd_context_init(&ctx);
     if (php_zstd_context_create_compress(&ctx, level, dict) != SUCCESS) {
