@@ -175,8 +175,8 @@ php_zstd_context_create_object(zend_class_entry *class_type,
 }
 
 static int
-php_zstd_context_create_compress(php_zstd_context *ctx,
-                                 zend_long level, zend_string *dict)
+php_zstd_context_prepare_compress(php_zstd_context *ctx,
+                                  zend_long level, zend_string *dict)
 {
     ctx->cctx = ZSTD_createCCtx();
     if (ctx->cctx == NULL) {
@@ -196,6 +196,17 @@ php_zstd_context_create_compress(php_zstd_context *ctx,
         }
 
         ZSTD_CCtx_refCDict(ctx->cctx, ctx->cdict);
+    }
+
+    return SUCCESS;
+}
+
+static int
+php_zstd_context_create_compress(php_zstd_context *ctx,
+                                 zend_long level, zend_string *dict)
+{
+    if (php_zstd_context_prepare_compress(ctx, level, dict) != SUCCESS) {
+        return FAILURE;
     }
 
     ctx->output.size = ZSTD_CStreamOutSize();
@@ -1549,7 +1560,7 @@ static zend_result php_zstd_output_handler_context_start(php_zstd_context *ctx)
         return FAILURE;
     }
 
-    return php_zstd_context_create_compress(ctx, level, dict);
+    return php_zstd_context_prepare_compress(ctx, level, dict);
 }
 
 static void php_zstd_output_handler_context_dtor(void *opaq)
@@ -1562,15 +1573,19 @@ static void php_zstd_output_handler_context_dtor(void *opaq)
     }
 }
 
-static void
+static zend_result
 php_zstd_output_handler_write(php_zstd_context *ctx,
                               php_output_context *output_context, int flags)
 {
+    ZSTD_outBuffer out;
     size_t res;
+    size_t chunk = ZSTD_CStreamOutSize();
 
     output_context->out.size = ZSTD_compressBound(output_context->in.used);
-    if (output_context->out.size < ctx->output.size) {
-        output_context->out.size = ctx->output.size;
+    /* A complete response has no pending output from earlier writes. */
+    if (!((output_context->op & PHP_OUTPUT_HANDLER_START) && flags == ZSTD_e_end)
+        && output_context->out.size < chunk) {
+        output_context->out.size = chunk;
     }
 
     if ((output_context->op & PHP_OUTPUT_HANDLER_START)
@@ -1586,17 +1601,26 @@ php_zstd_output_handler_write(php_zstd_context *ctx,
     }
     output_context->out.free = 1;
 
+    out.dst = output_context->out.data;
+    out.size = output_context->out.size;
+    out.pos = output_context->out.used;
     do {
-        ctx->output.pos = 0;
-        res = ZSTD_compressStream2(ctx->cctx, &ctx->output, &ctx->input, flags);
+        res = ZSTD_compressStream2(ctx->cctx, &out, &ctx->input, flags);
         if (ZSTD_isError(res)) {
             ZSTD_WARNING("zstd output handler compress error %s\n",
                          ZSTD_getErrorName(res));
+            return FAILURE;
         }
-        memcpy(output_context->out.data + output_context->out.used,
-               ctx->output.dst, ctx->output.pos);
-        output_context->out.used += ctx->output.pos;
+        /* A flush may also emit data buffered by previous calls. */
+        if (res && out.pos == out.size) {
+            out.dst = safe_erealloc(out.dst, 1, out.size, chunk);
+            out.size += chunk;
+            output_context->out.data = out.dst;
+            output_context->out.size = out.size;
+        }
     } while (res > 0);
+    output_context->out.used = out.pos;
+    return SUCCESS;
 }
 
 static zend_result
@@ -1621,7 +1645,9 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         }
         ctx->input.pos = 0;
 
-        php_zstd_output_handler_write(ctx, output_context, ZSTD_e_end);
+        if (php_zstd_output_handler_write(ctx, output_context, ZSTD_e_end) != SUCCESS) {
+            return FAILURE;
+        }
 
         if (output_context->op & PHP_OUTPUT_HANDLER_FINAL) {
             /* discard */
@@ -1644,7 +1670,9 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         ctx->input.size = output_context->in.used;
         ctx->input.pos = 0;
 
-        php_zstd_output_handler_write(ctx, output_context, flags);
+        if (php_zstd_output_handler_write(ctx, output_context, flags) != SUCCESS) {
+            return FAILURE;
+        }
 
         if (output_context->op & PHP_OUTPUT_HANDLER_FINAL) {
             php_zstd_output_handler_context_free(ctx);
