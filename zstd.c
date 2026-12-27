@@ -446,23 +446,35 @@ static size_t zstd_check_compress_level(zend_long level)
     return 1;
 }
 
-ZEND_FUNCTION(zstd_compress)
+static void php_zstd_compress(zval *return_value, zend_string *input,
+                              zend_long level, zend_string *dict)
 {
     size_t result;
     smart_str out = { 0 };
-    zend_long level = ZSTD_CLEVEL_DEFAULT;
-    zend_string *input, *dict = NULL;
     php_zstd_context ctx;
-
-    ZEND_PARSE_PARAMETERS_START(1, 3)
-        Z_PARAM_STR(input)
-        Z_PARAM_OPTIONAL
-        Z_PARAM_LONG(level)
-        Z_PARAM_STR_OR_NULL(dict)
-    ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
     if (!zstd_check_compress_level(level)) {
         RETURN_FALSE;
+    }
+
+    /* Bound the temporary allocation and avoid preparing a CDict for one use. */
+    if (dict && ZSTR_LEN(input) <= 64 * 1024) {
+        size_t bound = ZSTD_compressBound(ZSTR_LEN(input));
+        ZSTD_CCtx *cctx = ZSTD_createCCtx();
+        if (cctx) {
+            zend_string *buf = zend_string_alloc(bound, 0);
+            result = ZSTD_compress_usingDict(cctx, ZSTR_VAL(buf), bound,
+                                             ZSTR_VAL(input), ZSTR_LEN(input),
+                                             ZSTR_VAL(dict), ZSTR_LEN(dict), (int)level);
+            ZSTD_freeCCtx(cctx);
+            if (!ZSTD_isError(result)) {
+                buf = zend_string_truncate(buf, result, 0);
+                ZSTR_VAL(buf)[result] = '\0';
+                RETURN_STR(buf);
+            }
+            zend_string_release(buf);
+        }
+        /* Fall through for the existing dictionary validation and warnings. */
     }
 
     php_zstd_context_init(&ctx);
@@ -491,6 +503,21 @@ ZEND_FUNCTION(zstd_compress)
     RETVAL_STR(smart_str_extract(&out));
 
     php_zstd_context_free(&ctx);
+}
+
+ZEND_FUNCTION(zstd_compress)
+{
+    zend_long level = ZSTD_CLEVEL_DEFAULT;
+    zend_string *input, *dict = NULL;
+
+    ZEND_PARSE_PARAMETERS_START(1, 3)
+        Z_PARAM_STR(input)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_LONG(level)
+        Z_PARAM_STR_OR_NULL(dict)
+    ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
+
+    php_zstd_compress(return_value, input, level, dict);
 }
 
 ZEND_FUNCTION(zstd_uncompress)
@@ -560,11 +587,8 @@ ZEND_FUNCTION(zstd_uncompress)
 
 ZEND_FUNCTION(zstd_compress_dict)
 {
-    size_t result;
-    smart_str out = { 0 };
     zend_long level = ZSTD_CLEVEL_DEFAULT;
     zend_string *input, *dict;
-    php_zstd_context ctx;
 
     // php_error_docref(NULL, E_DEPRECATED, "Use zstd_compress() instead");
 
@@ -575,36 +599,7 @@ ZEND_FUNCTION(zstd_compress_dict)
         Z_PARAM_LONG(level)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
-    if (!zstd_check_compress_level(level)) {
-        RETURN_FALSE;
-    }
-
-    php_zstd_context_init(&ctx);
-    if (php_zstd_context_create_compress(&ctx, level, dict) != SUCCESS) {
-        php_zstd_context_free(&ctx);
-        RETURN_FALSE;
-    }
-
-    ctx.input.src = ZSTR_VAL(input);
-    ctx.input.size = ZSTR_LEN(input);
-    ctx.input.pos = 0;
-
-    do {
-        ctx.output.pos = 0;
-        result = ZSTD_compressStream2(ctx.cctx, &ctx.output,
-                                      &ctx.input, ZSTD_e_end);
-        if (ZSTD_isError(result)) {
-            ZSTD_WARNING("%s", ZSTD_getErrorName(result));
-            smart_str_free(&out);
-            php_zstd_context_free(&ctx);
-            RETURN_FALSE;
-        }
-        smart_str_appendl(&out, ctx.output.dst, ctx.output.pos);
-    } while (result > 0);
-
-    RETVAL_STR(smart_str_extract(&out));
-
-    php_zstd_context_free(&ctx);
+    php_zstd_compress(return_value, input, level, dict);
 }
 
 ZEND_FUNCTION(zstd_uncompress_dict)
