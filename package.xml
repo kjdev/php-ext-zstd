@@ -144,6 +144,7 @@
     <file name="inc_ns.phpt" role="test" />
     <file name="info.phpt" role="test" />
     <file name="memory_001.phpt" role="test" />
+    <file name="memory_002.phpt" role="test" />
     <file name="named_args.phpt" role="test" />
     <file name="ob_001.phpt" role="test" />
     <file name="ob_002.phpt" role="test" />
@@ -192,6 +193,7 @@
     <file name="streams_9.phpt" role="test" />
     <file name="streams_10.phpt" role="test" />
     <file name="uncompress_forged_size.phpt" role="test" />
+    <file name="uncompress_small_frame.phpt" role="test" />
     <dir name="files">
      <file name="ob_001.zstd" role="test" />
      <file name="ob_003.zstd" role="test" />

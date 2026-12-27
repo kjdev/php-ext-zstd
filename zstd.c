@@ -540,23 +540,37 @@ ZEND_FUNCTION(zstd_uncompress)
         RETURN_FALSE;
     }
 
+    /* Never allocate more than one output chunk based on an untrusted header. */
+    chunk = ZSTD_DStreamOutSize();
+    if (!dict && size > 0 && size <= chunk) {
+        ZSTD_DCtx *dctx = ZSTD_createDCtx();
+        if (!dctx) {
+            ZSTD_WARNING("failed to prepare uncompression");
+            RETURN_FALSE;
+        }
+
+        zend_string *buf = zend_string_alloc((size_t)size, 0);
+        ZSTD_inBuffer src = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
+        ZSTD_outBuffer dst = { ZSTR_VAL(buf), ZSTR_LEN(buf), 0 };
+        result = ZSTD_decompressStream(dctx, &dst, &src);
+        ZSTD_freeDCtx(dctx);
+        if (result == 0 && dst.pos == size) {
+            ZSTR_VAL(buf)[dst.pos] = '\0';
+            RETURN_STR(buf);
+        }
+        zend_string_release(buf);
+        /* Preserve the streaming path's handling of incomplete frames. */
+    }
+
     php_zstd_context_init(&ctx);
     if (php_zstd_context_create_decompress(&ctx, dict) != SUCCESS) {
         php_zstd_context_free(&ctx);
         RETURN_FALSE;
     }
 
-    chunk = ZSTD_DStreamOutSize();
-
     ctx.input.src = ZSTR_VAL(input);
     ctx.input.size = ZSTR_LEN(input);
     ctx.input.pos = 0;
-
-    /* The frame header size is attacker-controlled, so it must not size the
-     * buffer: each pass writes at most one chunk before it is appended to out. */
-    ctx.output.dst = erealloc(ctx.output.dst, chunk);
-    ctx.output.size = chunk;
-    ctx.output.pos = 0;
 
     while (ctx.input.pos < ctx.input.size) {
         if (ctx.output.pos == ctx.output.size) {
