@@ -1645,7 +1645,8 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         }
         ctx->input.pos = 0;
 
-        if (php_zstd_output_handler_write(ctx, output_context, ZSTD_e_end) != SUCCESS) {
+        if (php_zstd_output_handler_write(ctx, output_context,
+                                          ZSTD_e_end) != SUCCESS) {
             return FAILURE;
         }
 
@@ -1670,7 +1671,8 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         ctx->input.size = output_context->in.used;
         ctx->input.pos = 0;
 
-        if (php_zstd_output_handler_write(ctx, output_context, flags) != SUCCESS) {
+        if (php_zstd_output_handler_write(ctx, output_context,
+                                          flags) != SUCCESS) {
             return FAILURE;
         }
 

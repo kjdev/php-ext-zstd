@@ -13,6 +13,8 @@ ob=memory
 --FILE--
 <?php
 $data = str_repeat('abcd', 1024);
+// Initialize $_SERVER before measuring the output handler.
+isset($_SERVER['HTTP_ACCEPT_ENCODING']);
 memory_reset_peak_usage();
 $start = memory_get_usage();
 $frame = ob_zstd_handler($data, PHP_OUTPUT_HANDLER_START | PHP_OUTPUT_HANDLER_FINAL);
