@@ -141,6 +141,7 @@
     <file name="dictionary_uncompress_small.phpt" role="test" />
     <file name="inc.phpt" role="test" />
     <file name="inc_comp.phpt" role="test" />
+    <file name="inc_comp_large.phpt" role="test" />
     <file name="inc_decomp.phpt" role="test" />
     <file name="inc_decomp_flush.phpt" role="test" />
     <file name="inc_decomp_large.phpt" role="test" />

@@ -202,18 +202,26 @@ php_zstd_context_prepare_compress(php_zstd_context *ctx,
 }
 
 static int
-php_zstd_context_create_compress(php_zstd_context *ctx,
-                                 zend_long level, zend_string *dict)
+php_zstd_context_create_compress_ex(php_zstd_context *ctx, zend_long level,
+                                    zend_string *dict, size_t output_size)
 {
     if (php_zstd_context_prepare_compress(ctx, level, dict) != SUCCESS) {
         return FAILURE;
     }
 
-    ctx->output.size = ZSTD_CStreamOutSize();
+    ctx->output.size = output_size;
     ctx->output.dst = emalloc(ctx->output.size);
     ctx->output.pos = 0;
 
     return SUCCESS;
+}
+
+static int
+php_zstd_context_create_compress(php_zstd_context *ctx,
+                                 zend_long level, zend_string *dict)
+{
+    return php_zstd_context_create_compress_ex(ctx, level, dict,
+                                               ZSTD_CStreamOutSize());
 }
 
 static int
@@ -756,7 +764,9 @@ ZEND_FUNCTION(zstd_compress_init)
 
     PHP_ZSTD_CONTEXT_OBJ_INIT_OF_CLASS(php_zstd_compress_context_ce);
 
-    if (php_zstd_context_create_compress(ctx, level, dict) != SUCCESS) {
+    /* Each add flushes its input and drains pending output in a loop.
+     * Keep only 16 KiB of scratch space per incremental context. */
+    if (php_zstd_context_create_compress_ex(ctx, level, dict, 16 * 1024) != SUCCESS) {
         zval_ptr_dtor(return_value);
         RETURN_FALSE;
     }
