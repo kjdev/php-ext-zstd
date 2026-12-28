@@ -194,6 +194,7 @@
     <file name="streams_8.phpt" role="test" />
     <file name="streams_9.phpt" role="test" />
     <file name="streams_10.phpt" role="test" />
+    <file name="streams_11.phpt" role="test" />
     <file name="uncompress_forged_size.phpt" role="test" />
     <file name="uncompress_small_frame.phpt" role="test" />
     <dir name="files">
