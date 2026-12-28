@@ -14,8 +14,7 @@ foreach ([null, file_get_contents(__DIR__ . '/data.dic')] as $dict) {
     var_dump(zstd_uncompress_add($dec, $first[0]) === '');
     $a = zstd_uncompress_add($dec, substr($first, 1));
     $b = zstd_uncompress_add($dec, $last);
-    // A flush may leave decoded bytes pending until the next input.
-    var_dump(strlen($a) > 0 && ($a . $b) === $data);
+    var_dump($a === $prefix && ($a . $b) === $data);
 }
 ?>
 --EXPECT--
