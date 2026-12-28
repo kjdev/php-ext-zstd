@@ -202,6 +202,7 @@
     <file name="streams_10.phpt" role="test" />
     <file name="streams_11.phpt" role="test" />
     <file name="streams_12.phpt" role="test" />
+    <file name="uncompress_flushed_frame.phpt" role="test" />
     <file name="uncompress_forged_size.phpt" role="test" />
     <file name="uncompress_large_output.phpt" role="test" />
     <file name="uncompress_small_frame.phpt" role="test" />
