@@ -200,6 +200,7 @@
     <file name="streams_11.phpt" role="test" />
     <file name="streams_12.phpt" role="test" />
     <file name="uncompress_forged_size.phpt" role="test" />
+    <file name="uncompress_large_output.phpt" role="test" />
     <file name="uncompress_small_frame.phpt" role="test" />
     <dir name="files">
      <file name="ob_001.zstd" role="test" />
