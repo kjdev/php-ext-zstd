@@ -535,6 +535,39 @@ ZEND_FUNCTION(zstd_compress)
     php_zstd_compress(return_value, input, level, dict);
 }
 
+/* Return NULL to defer to the streaming path and its error handling. */
+static zend_string *php_zstd_try_uncompress_dict(zend_string *input,
+                                                  zend_string *dict, uint64_t size)
+{
+    ZSTD_DCtx *dctx;
+    zend_string *buf;
+    size_t result;
+
+    /* Bound the untrusted content size and decode only single-frame inputs. */
+    if (size == 0 || size > ZSTD_DStreamOutSize() ||
+        ZSTD_findFrameCompressedSize(ZSTR_VAL(input), ZSTR_LEN(input)) != ZSTR_LEN(input)) {
+        return NULL;
+    }
+
+    dctx = ZSTD_createDCtx();
+    if (!dctx) {
+        return NULL;
+    }
+
+    buf = zend_string_alloc((size_t)size, 0);
+    result = ZSTD_decompress_usingDict(dctx, ZSTR_VAL(buf), ZSTR_LEN(buf),
+                                       ZSTR_VAL(input), ZSTR_LEN(input),
+                                       ZSTR_VAL(dict), ZSTR_LEN(dict));
+    ZSTD_freeDCtx(dctx);
+    if (ZSTD_IS_ERROR(result) || result != size) {
+        zend_string_release(buf);
+        return NULL;
+    }
+
+    ZSTR_VAL(buf)[result] = '\0';
+    return buf;
+}
+
 ZEND_FUNCTION(zstd_uncompress)
 {
     size_t chunk, result;
@@ -550,6 +583,12 @@ ZEND_FUNCTION(zstd_uncompress)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
     size = ZSTD_getFrameContentSize(ZSTR_VAL(input), ZSTR_LEN(input));
+    if (dict) {
+        zend_string *buf = php_zstd_try_uncompress_dict(input, dict, size);
+        if (buf) {
+            RETURN_STR(buf);
+        }
+    }
     if (size == ZSTD_CONTENTSIZE_ERROR) {
         ZSTD_WARNING("it was not compressed by zstd");
         RETURN_FALSE;
@@ -636,7 +675,7 @@ ZEND_FUNCTION(zstd_uncompress_dict)
     size_t chunk, result;
     unsigned long long size;
     smart_str out = { 0 };
-    zend_string *input, *dict;
+    zend_string *input, *dict, *buf;
     php_zstd_context ctx;
 
     // php_error_docref(NULL, E_DEPRECATED, "Use zstd_uncompress() instead");
@@ -647,6 +686,10 @@ ZEND_FUNCTION(zstd_uncompress_dict)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
     size = ZSTD_getFrameContentSize(ZSTR_VAL(input), ZSTR_LEN(input));
+    buf = php_zstd_try_uncompress_dict(input, dict, size);
+    if (buf) {
+        RETURN_STR(buf);
+    }
     if (size == 0) {
         RETURN_EMPTY_STRING();
     } else if (size == ZSTD_CONTENTSIZE_ERROR) {
