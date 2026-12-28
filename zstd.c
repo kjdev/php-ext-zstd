@@ -206,13 +206,6 @@ php_zstd_context_create_compress_ex(php_zstd_context *ctx, zend_long level,
 }
 
 static int
-php_zstd_context_create_compress(php_zstd_context *ctx,
-                                 zend_long level, zend_string *dict)
-{
-    return php_zstd_context_create_compress_ex(ctx, level, dict, ZSTD_CStreamOutSize());
-}
-
-static int
 php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
 {
     ctx->dctx = ZSTD_createDCtx();
@@ -238,6 +231,13 @@ php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
     ctx->output.pos = 0;
 
     return SUCCESS;
+}
+
+static int
+php_zstd_context_create_compress(php_zstd_context *ctx,
+                                 zend_long level, zend_string *dict)
+{
+    return php_zstd_context_create_compress_ex(ctx, level, dict, ZSTD_CStreamOutSize());
 }
 
 /* Zstd Compress Context */
