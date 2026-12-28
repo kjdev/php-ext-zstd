@@ -857,6 +857,8 @@ ZEND_FUNCTION(zstd_uncompress_add)
 typedef struct _php_zstd_stream_data {
     char *bufin;
     size_t sizein;
+    /* The decoder may still hold output after consuming all of its input. */
+    zend_bool pending;
     php_zstd_context ctx;
     php_stream *stream;
 } php_zstd_stream_data;
@@ -971,7 +973,7 @@ php_zstd_decomp_read(php_stream *stream, char *buf, size_t count)
     STREAM_DATA_FROM_STREAM();
     ZSTD_outBuffer out = { buf, count, 0 };
     while (out.pos < count) {
-        if (self->ctx.input.pos == self->ctx.input.size) {
+        if (!self->pending && self->ctx.input.pos == self->ctx.input.size) {
 #if PHP_VERSION_ID >= 70400
             ssize_t n = php_stream_read(self->stream, self->bufin, self->sizein);
             if (n < 0) {
@@ -987,6 +989,7 @@ php_zstd_decomp_read(php_stream *stream, char *buf, size_t count)
             self->ctx.input.size = n;
         }
         size_t res = ZSTD_decompressStream(self->ctx.dctx, &out, &self->ctx.input);
+        self->pending = out.pos == out.size;
         if (ZSTD_IS_ERROR(res)) {
             ZSTD_WARNING("zstd: %s", ZSTD_getErrorName(res));
 #if PHP_VERSION_ID >= 70400
