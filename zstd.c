@@ -248,20 +248,6 @@ php_zstd_context_prepare_decompress(php_zstd_context *ctx, zend_string *dict)
     return SUCCESS;
 }
 
-static int
-php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
-{
-    if (php_zstd_context_prepare_decompress(ctx, dict) != SUCCESS) {
-        return FAILURE;
-    }
-
-    ctx->output.size = ZSTD_DStreamOutSize();
-    ctx->output.dst = emalloc(ctx->output.size);
-    ctx->output.pos = 0;
-
-    return SUCCESS;
-}
-
 /* Zstd Compress Context */
 zend_class_entry *php_zstd_compress_context_ce;
 static zend_object_handlers php_zstd_compress_context_object_handlers;
@@ -618,7 +604,9 @@ php_zstd_uncompress_stream(zval *return_value, zend_string *input,
     }
 
     ZSTD_inBuffer src = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
-    while (src.pos < src.size) {
+    /* The decoder may still hold output after consuming all of its input. */
+    int pending = 0;
+    while (src.pos < src.size || pending) {
         size_t len = out.s ? ZSTR_LEN(out.s) : 0;
         /* Grow only after filling the previous buffer. The frame header
          * can reduce the reservation, never increase it. */
@@ -646,12 +634,21 @@ php_zstd_uncompress_stream(zval *return_value, zend_string *input,
         if (result == 0) {
             break;
         }
+        pending = dst.pos == dst.size;
         if (dst.pos == capacity) {
             capacity += chunk;
         }
     }
 
     php_zstd_context_free(&ctx);
+
+#if PHP_VERSION_ID < 80200
+    /* smart_str_extract() keeps the unused reservation before PHP 8.2. */
+    if (out.s) {
+        out.s = zend_string_realloc(out.s, ZSTR_LEN(out.s), 0);
+    }
+#endif
+
     RETURN_STR(smart_str_extract(&out));
 }
 
@@ -886,6 +883,7 @@ ZEND_FUNCTION(zstd_uncompress_add)
         size_t len = out.s ? ZSTR_LEN(out.s) : 0;
         if (reserve > max_len - len) {
             smart_str_free(&out);
+            ZSTD_WARNING("uncompressed data is too large");
             RETURN_FALSE;
         }
         smart_str_alloc(&out, reserve, 0);
