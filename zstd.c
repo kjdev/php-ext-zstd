@@ -175,8 +175,8 @@ php_zstd_context_create_object(zend_class_entry *class_type,
 }
 
 static int
-php_zstd_context_create_compress(php_zstd_context *ctx,
-                                 zend_long level, zend_string *dict)
+php_zstd_context_prepare_compress(php_zstd_context *ctx,
+                                  zend_long level, zend_string *dict)
 {
     ctx->cctx = ZSTD_createCCtx();
     if (ctx->cctx == NULL) {
@@ -196,6 +196,17 @@ php_zstd_context_create_compress(php_zstd_context *ctx,
         }
 
         ZSTD_CCtx_refCDict(ctx->cctx, ctx->cdict);
+    }
+
+    return SUCCESS;
+}
+
+static int
+php_zstd_context_create_compress(php_zstd_context *ctx,
+                                 zend_long level, zend_string *dict)
+{
+    if (php_zstd_context_prepare_compress(ctx, level, dict) != SUCCESS) {
+        return FAILURE;
     }
 
     ctx->output.size = ZSTD_CStreamOutSize();
@@ -545,6 +556,39 @@ ZEND_FUNCTION(zstd_compress)
     php_zstd_compress(return_value, input, level, dict);
 }
 
+/* Return NULL to defer to the streaming path and its error handling. */
+static zend_string *php_zstd_try_uncompress_dict(zend_string *input,
+                                                  zend_string *dict, uint64_t size)
+{
+    ZSTD_DCtx *dctx;
+    zend_string *buf;
+    size_t result;
+
+    /* Bound the untrusted content size and decode only single-frame inputs. */
+    if (size == 0 || size > ZSTD_DStreamOutSize() ||
+        ZSTD_findFrameCompressedSize(ZSTR_VAL(input), ZSTR_LEN(input)) != ZSTR_LEN(input)) {
+        return NULL;
+    }
+
+    dctx = ZSTD_createDCtx();
+    if (!dctx) {
+        return NULL;
+    }
+
+    buf = zend_string_alloc((size_t)size, 0);
+    result = ZSTD_decompress_usingDict(dctx, ZSTR_VAL(buf), ZSTR_LEN(buf),
+                                       ZSTR_VAL(input), ZSTR_LEN(input),
+                                       ZSTR_VAL(dict), ZSTR_LEN(dict));
+    ZSTD_freeDCtx(dctx);
+    if (ZSTD_IS_ERROR(result) || result != size) {
+        zend_string_release(buf);
+        return NULL;
+    }
+
+    ZSTR_VAL(buf)[result] = '\0';
+    return buf;
+}
+
 static void
 php_zstd_uncompress_stream(zval *return_value, zend_string *input,
                            zend_string *dict, uint64_t size)
@@ -615,6 +659,12 @@ ZEND_FUNCTION(zstd_uncompress)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
     size = ZSTD_getFrameContentSize(ZSTR_VAL(input), ZSTR_LEN(input));
+    if (dict) {
+        zend_string *buf = php_zstd_try_uncompress_dict(input, dict, size);
+        if (buf) {
+            RETURN_STR(buf);
+        }
+    }
     if (size == ZSTD_CONTENTSIZE_ERROR) {
         ZSTD_WARNING("it was not compressed by zstd");
         RETURN_FALSE;
@@ -665,7 +715,7 @@ ZEND_FUNCTION(zstd_compress_dict)
 ZEND_FUNCTION(zstd_uncompress_dict)
 {
     unsigned long long size;
-    zend_string *input, *dict;
+    zend_string *input, *dict, *buf;
 
     // php_error_docref(NULL, E_DEPRECATED, "Use zstd_uncompress() instead");
 
@@ -675,6 +725,10 @@ ZEND_FUNCTION(zstd_uncompress_dict)
     ZEND_PARSE_PARAMETERS_END_EX(RETURN_FALSE);
 
     size = ZSTD_getFrameContentSize(ZSTR_VAL(input), ZSTR_LEN(input));
+    buf = php_zstd_try_uncompress_dict(input, dict, size);
+    if (buf) {
+        RETURN_STR(buf);
+    }
     if (size == 0) {
         RETURN_EMPTY_STRING();
     } else if (size == ZSTD_CONTENTSIZE_ERROR) {
@@ -831,8 +885,10 @@ ZEND_FUNCTION(zstd_uncompress_add)
 }
 
 typedef struct _php_zstd_stream_data {
-    char *bufin, *bufout;
-    size_t sizein, sizeout;
+    char *bufin;
+    size_t sizein;
+    /* The decoder may still hold output after consuming all of its input. */
+    zend_bool pending;
     php_zstd_context ctx;
     php_stream *stream;
 } php_zstd_stream_data;
@@ -938,62 +994,42 @@ static int php_zstd_comp_close(php_stream *stream, int close_handle)
 
 
 #if PHP_VERSION_ID < 70400
-static size_t php_zstd_decomp_read(php_stream *stream, char *buf, size_t count)
-{
-    size_t ret = 0;
+static size_t
 #else
-static ssize_t php_zstd_decomp_read(php_stream *stream, char *buf, size_t count)
+static ssize_t
+#endif
+php_zstd_decomp_read(php_stream *stream, char *buf, size_t count)
 {
-    ssize_t ret = 0;
-#endif
-    size_t x, res;
     STREAM_DATA_FROM_STREAM();
-
-    while (count > 0) {
-        x = self->ctx.output.size - self->ctx.output.pos;
-        /* enough available */
-        if (x >= count) {
-            memcpy(buf, self->bufout + self->ctx.output.pos, count);
-            self->ctx.output.pos += count;
-            ret += count;
-            return ret;
-        }
-        /* take remaining from out  */
-        if (x) {
-            memcpy(buf, self->bufout + self->ctx.output.pos, x);
-            self->ctx.output.pos += x;
-            ret += x;
-            buf += x;
-            count -= x;
-        }
-        /* decompress */
-        if (self->ctx.input.pos < self->ctx.input.size) {
-            /* for zstd */
-            self->ctx.output.pos = 0;
-            self->ctx.output.size = self->sizeout;
-            res = ZSTD_decompressStream(self->ctx.dctx,
-                                        &self->ctx.output, &self->ctx.input);
-            if (ZSTD_IS_ERROR(res)) {
-                ZSTD_WARNING("zstd: %s", ZSTD_getErrorName(res));
+    ZSTD_outBuffer out = { buf, count, 0 };
+    while (out.pos < count) {
+        if (!self->pending && self->ctx.input.pos == self->ctx.input.size) {
 #if PHP_VERSION_ID >= 70400
+            ssize_t n = php_stream_read(self->stream, self->bufin, self->sizein);
+            if (n < 0) {
                 return -1;
+            }
+#else
+            size_t n = php_stream_read(self->stream, self->bufin, self->sizein);
 #endif
+            if (n == 0) {
+                break;
             }
-            /* for us */
-            self->ctx.output.size = self->ctx.output.pos;
-            self->ctx.output.pos = 0;
-        }  else {
-            /* read */
             self->ctx.input.pos = 0;
-            self->ctx.input.size = php_stream_read(self->stream,
-                                                   self->bufin, self->sizein);
-            if (!self->ctx.input.size) {
-                /* EOF */
-                count = 0;
-            }
+            self->ctx.input.size = n;
+        }
+        size_t res = ZSTD_decompressStream(self->ctx.dctx, &out, &self->ctx.input);
+        self->pending = out.pos == out.size;
+        if (ZSTD_IS_ERROR(res)) {
+            ZSTD_WARNING("zstd: %s", ZSTD_getErrorName(res));
+#if PHP_VERSION_ID >= 70400
+            return -1;
+#else
+            break;
+#endif
         }
     }
-    return ret;
+    return out.pos;
 }
 
 
@@ -1148,7 +1184,7 @@ php_stream_zstd_opener(
         return php_stream_alloc(&php_stream_zstd_write_ops, self, NULL, mode);
 
     } else {
-        if (php_zstd_context_create_decompress(&self->ctx, dict) != SUCCESS) {
+        if (php_zstd_context_prepare_decompress(&self->ctx, dict) != SUCCESS) {
             ZSTD_WARNING("zstd: compression context failed");
             php_stream_close(self->stream);
             efree(self);
@@ -1157,13 +1193,10 @@ php_stream_zstd_opener(
             }
             return NULL;
         }
-        self->bufin = emalloc(self->sizein = ZSTD_DStreamInSize());
-        self->bufout = self->ctx.output.dst;
-        self->sizeout = self->ctx.output.size;
+        self->bufin = emalloc(self->sizein = 32 * 1024);
         self->ctx.input.src = self->bufin;
         self->ctx.input.pos = 0;
         self->ctx.input.size = 0;
-        self->ctx.output.size = 0;
 
         if (dict) {
             zend_string_release(dict);
@@ -1535,7 +1568,7 @@ static zend_result php_zstd_output_handler_context_start(php_zstd_context *ctx)
         return FAILURE;
     }
 
-    return php_zstd_context_create_compress(ctx, level, dict);
+    return php_zstd_context_prepare_compress(ctx, level, dict);
 }
 
 static void php_zstd_output_handler_context_dtor(void *opaq)
@@ -1548,15 +1581,19 @@ static void php_zstd_output_handler_context_dtor(void *opaq)
     }
 }
 
-static void
+static zend_result
 php_zstd_output_handler_write(php_zstd_context *ctx,
                               php_output_context *output_context, int flags)
 {
+    ZSTD_outBuffer out;
     size_t res;
+    size_t chunk = ZSTD_CStreamOutSize();
 
     output_context->out.size = ZSTD_compressBound(output_context->in.used);
-    if (output_context->out.size < ctx->output.size) {
-        output_context->out.size = ctx->output.size;
+    /* A complete response has no pending output from earlier writes. */
+    if (!((output_context->op & PHP_OUTPUT_HANDLER_START) && flags == ZSTD_e_end)
+        && output_context->out.size < chunk) {
+        output_context->out.size = chunk;
     }
 
     if ((output_context->op & PHP_OUTPUT_HANDLER_START)
@@ -1572,17 +1609,26 @@ php_zstd_output_handler_write(php_zstd_context *ctx,
     }
     output_context->out.free = 1;
 
+    out.dst = output_context->out.data;
+    out.size = output_context->out.size;
+    out.pos = output_context->out.used;
     do {
-        ctx->output.pos = 0;
-        res = ZSTD_compressStream2(ctx->cctx, &ctx->output, &ctx->input, flags);
+        res = ZSTD_compressStream2(ctx->cctx, &out, &ctx->input, flags);
         if (ZSTD_isError(res)) {
             ZSTD_WARNING("zstd output handler compress error %s\n",
                          ZSTD_getErrorName(res));
+            return FAILURE;
         }
-        memcpy(output_context->out.data + output_context->out.used,
-               ctx->output.dst, ctx->output.pos);
-        output_context->out.used += ctx->output.pos;
+        /* A flush may also emit data buffered by previous calls. */
+        if (res && out.pos == out.size) {
+            out.dst = safe_erealloc(out.dst, 1, out.size, chunk);
+            out.size += chunk;
+            output_context->out.data = out.dst;
+            output_context->out.size = out.size;
+        }
     } while (res > 0);
+    output_context->out.used = out.pos;
+    return SUCCESS;
 }
 
 static zend_result
@@ -1607,7 +1653,10 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         }
         ctx->input.pos = 0;
 
-        php_zstd_output_handler_write(ctx, output_context, ZSTD_e_end);
+        if (php_zstd_output_handler_write(ctx, output_context,
+                                          ZSTD_e_end) != SUCCESS) {
+            return FAILURE;
+        }
 
         if (output_context->op & PHP_OUTPUT_HANDLER_FINAL) {
             /* discard */
@@ -1630,7 +1679,10 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         ctx->input.size = output_context->in.used;
         ctx->input.pos = 0;
 
-        php_zstd_output_handler_write(ctx, output_context, flags);
+        if (php_zstd_output_handler_write(ctx, output_context,
+                                          flags) != SUCCESS) {
+            return FAILURE;
+        }
 
         if (output_context->op & PHP_OUTPUT_HANDLER_FINAL) {
             php_zstd_output_handler_context_free(ctx);

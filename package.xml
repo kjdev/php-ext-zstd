@@ -138,6 +138,7 @@
     <file name="dictionary_b.phpt" role="test" />
     <file name="dictionary_boundary.phpt" role="test" />
     <file name="dictionary_named_args.phpt" role="test" />
+    <file name="dictionary_uncompress_small.phpt" role="test" />
     <file name="inc.phpt" role="test" />
     <file name="inc_comp.phpt" role="test" />
     <file name="inc_decomp.phpt" role="test" />
@@ -166,6 +167,8 @@
     <file name="ob_016.phpt" role="test" />
     <file name="ob_017.phpt" role="test" />
     <file name="ob_018.phpt" role="test" />
+    <file name="ob_019.phpt" role="test" />
+    <file name="ob_020.phpt" role="test" />
     <file name="ob_099.phpt" role="test" />
     <file name="ob_dcz_001.phpt" role="test" />
     <file name="ob_dcz_002.phpt" role="test" />
@@ -194,6 +197,8 @@
     <file name="streams_8.phpt" role="test" />
     <file name="streams_9.phpt" role="test" />
     <file name="streams_10.phpt" role="test" />
+    <file name="streams_11.phpt" role="test" />
+    <file name="streams_12.phpt" role="test" />
     <file name="uncompress_forged_size.phpt" role="test" />
     <file name="uncompress_large_output.phpt" role="test" />
     <file name="uncompress_small_frame.phpt" role="test" />
