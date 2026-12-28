@@ -824,7 +824,7 @@ ZEND_FUNCTION(zstd_uncompress_init)
 
     PHP_ZSTD_CONTEXT_OBJ_INIT_OF_CLASS(php_zstd_uncompress_context_ce);
 
-    if (php_zstd_context_create_decompress(ctx, dict) != SUCCESS) {
+    if (php_zstd_context_prepare_decompress(ctx, dict) != SUCCESS) {
         zval_ptr_dtor(return_value);
         RETURN_FALSE;
     }
@@ -863,23 +863,43 @@ ZEND_FUNCTION(zstd_uncompress_add)
     ZSTD_inBuffer in = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
     size_t res = 1;
     const size_t grow = ZSTD_DStreamOutSize();
+    size_t reserve = grow;
+#ifdef ZSTR_MAX_LEN
+    const size_t max_len = ZSTR_MAX_LEN;
+#else
+    const size_t max_len = ZEND_LONG_MAX;
+#endif
+    /* The decoder may still hold output after consuming all of its input. */
+    int pending = 0;
 
-    while (in.pos < in.size && res > 0) {
-        if (ctx->output.pos == ctx->output.size) {
-            ctx->output.size += grow;
-            ctx->output.dst = erealloc(ctx->output.dst, ctx->output.size);
+    while ((in.pos < in.size || pending) && res > 0) {
+        size_t len = out.s ? ZSTR_LEN(out.s) : 0;
+        if (reserve > max_len - len) {
+            smart_str_free(&out);
+            RETURN_FALSE;
         }
-
-        ctx->output.pos = 0;
-        res = ZSTD_decompressStream(ctx->dctx, &ctx->output, &in);
+        smart_str_alloc(&out, reserve, 0);
+        ZSTD_outBuffer dst = { ZSTR_VAL(out.s) + len, reserve, 0 };
+        res = ZSTD_decompressStream(ctx->dctx, &dst, &in);
         if (ZSTD_isError(res)) {
             ZSTD_WARNING("%s", ZSTD_getErrorName(res));
             smart_str_free(&out);
             RETURN_FALSE;
         }
-
-        smart_str_appendl(&out, ctx->output.dst, ctx->output.pos);
+        ZSTR_LEN(out.s) += dst.pos;
+        pending = dst.pos == dst.size;
+        /* Bound unused space on the last write of each add call. */
+        if (dst.pos == reserve && reserve < 4 * grow) {
+            reserve += grow;
+        }
     }
+
+#if PHP_VERSION_ID < 80200
+    /* smart_str_extract() keeps the unused reservation before PHP 8.2. */
+    if (out.s) {
+        out.s = zend_string_realloc(out.s, ZSTR_LEN(out.s), 0);
+    }
+#endif
 
     RETVAL_STR(smart_str_extract(&out));
 }
