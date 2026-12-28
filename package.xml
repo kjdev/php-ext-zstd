@@ -140,6 +140,7 @@
     <file name="dictionary_named_args.phpt" role="test" />
     <file name="inc.phpt" role="test" />
     <file name="inc_comp.phpt" role="test" />
+    <file name="inc_comp_large.phpt" role="test" />
     <file name="inc_decomp.phpt" role="test" />
     <file name="inc_dictionary.phpt" role="test" />
     <file name="inc_named_args.phpt" role="test" />
