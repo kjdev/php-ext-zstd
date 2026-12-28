@@ -839,8 +839,10 @@ ZEND_FUNCTION(zstd_uncompress_add)
 #else
     const size_t max_len = ZEND_LONG_MAX;
 #endif
+    /* The decoder may still hold output after consuming all of its input. */
+    int pending = 0;
 
-    while (in.pos < in.size && res > 0) {
+    while ((in.pos < in.size || pending) && res > 0) {
         size_t len = out.s ? ZSTR_LEN(out.s) : 0;
         if (reserve > max_len - len) {
             smart_str_free(&out);
@@ -855,11 +857,19 @@ ZEND_FUNCTION(zstd_uncompress_add)
             RETURN_FALSE;
         }
         ZSTR_LEN(out.s) += dst.pos;
+        pending = dst.pos == dst.size;
         /* Bound unused space on the last write of each add call. */
         if (dst.pos == reserve && reserve < 4 * grow) {
             reserve += grow;
         }
     }
+
+#if PHP_VERSION_ID < 80200
+    /* smart_str_extract() keeps the unused reservation before PHP 8.2. */
+    if (out.s) {
+        out.s = zend_string_realloc(out.s, ZSTR_LEN(out.s), 0);
+    }
+#endif
 
     RETVAL_STR(smart_str_extract(&out));
 }
