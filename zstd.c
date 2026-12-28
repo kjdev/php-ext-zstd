@@ -206,7 +206,7 @@ php_zstd_context_create_compress(php_zstd_context *ctx,
 }
 
 static int
-php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
+php_zstd_context_prepare_decompress(php_zstd_context *ctx, zend_string *dict)
 {
     ctx->dctx = ZSTD_createDCtx();
     if (ctx->dctx == NULL) {
@@ -224,6 +224,16 @@ php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
         }
 
         ZSTD_DCtx_refDDict(ctx->dctx, ctx->ddict);
+    }
+
+    return SUCCESS;
+}
+
+static int
+php_zstd_context_create_decompress(php_zstd_context *ctx, zend_string *dict)
+{
+    if (php_zstd_context_prepare_decompress(ctx, dict) != SUCCESS) {
+        return FAILURE;
     }
 
     ctx->output.size = ZSTD_DStreamOutSize();
@@ -784,7 +794,7 @@ ZEND_FUNCTION(zstd_uncompress_init)
 
     PHP_ZSTD_CONTEXT_OBJ_INIT_OF_CLASS(php_zstd_uncompress_context_ce);
 
-    if (php_zstd_context_create_decompress(ctx, dict) != SUCCESS) {
+    if (php_zstd_context_prepare_decompress(ctx, dict) != SUCCESS) {
         zval_ptr_dtor(return_value);
         RETURN_FALSE;
     }
@@ -823,22 +833,32 @@ ZEND_FUNCTION(zstd_uncompress_add)
     ZSTD_inBuffer in = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
     size_t res = 1;
     const size_t grow = ZSTD_DStreamOutSize();
+    size_t reserve = grow;
+#ifdef ZSTR_MAX_LEN
+    const size_t max_len = ZSTR_MAX_LEN;
+#else
+    const size_t max_len = ZEND_LONG_MAX;
+#endif
 
     while (in.pos < in.size && res > 0) {
-        if (ctx->output.pos == ctx->output.size) {
-            ctx->output.size += grow;
-            ctx->output.dst = erealloc(ctx->output.dst, ctx->output.size);
+        size_t len = out.s ? ZSTR_LEN(out.s) : 0;
+        if (reserve > max_len - len) {
+            smart_str_free(&out);
+            RETURN_FALSE;
         }
-
-        ctx->output.pos = 0;
-        res = ZSTD_decompressStream(ctx->dctx, &ctx->output, &in);
+        smart_str_alloc(&out, reserve, 0);
+        ZSTD_outBuffer dst = { ZSTR_VAL(out.s) + len, reserve, 0 };
+        res = ZSTD_decompressStream(ctx->dctx, &dst, &in);
         if (ZSTD_isError(res)) {
             ZSTD_WARNING("%s", ZSTD_getErrorName(res));
             smart_str_free(&out);
             RETURN_FALSE;
         }
-
-        smart_str_appendl(&out, ctx->output.dst, ctx->output.pos);
+        ZSTR_LEN(out.s) += dst.pos;
+        /* Bound unused space on the last write of each add call. */
+        if (dst.pos == reserve && reserve < 4 * grow) {
+            reserve += grow;
+        }
     }
 
     RETVAL_STR(smart_str_extract(&out));
