@@ -10,10 +10,10 @@
   <email>kjdev@php.net</email>
   <active>yes</active>
  </lead>
- <date>2026-11-25</date>
+ <date>2026-12-29</date>
  <version>
-  <release>0.19.1</release>
-  <api>0.19.1</api>
+  <release>0.20.0</release>
+  <api>0.20.0</api>
  </version>
  <stability>
   <release>stable</release>
@@ -21,7 +21,10 @@
  </stability>
  <license>MIT</license>
  <notes>
-- fix: add missing files to package.xml so that PIE/PECL builds succeed
+- add: with-libzstd configure option for PIE
+- improve: reduce memory usage and speed up compression and decompression
+- fix: return all flushed data when uncompressing an unfinished frame
+- fix: ob_zstd_handler() returns false when there is no started stream
  </notes>
  <contents>
   <dir name="/">
