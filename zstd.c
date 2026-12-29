@@ -1670,6 +1670,11 @@ php_zstd_output_handler_ex(php_zstd_context *ctx,
         }
     }
 
+    /* ob_zstd_handler() can be called directly without START or after FINAL. */
+    if (!ctx->cctx) {
+        return FAILURE;
+    }
+
     if (output_context->op & PHP_OUTPUT_HANDLER_CLEAN) {
         /* clean */
         if (output_context->in.used) {
