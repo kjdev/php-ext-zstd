@@ -870,6 +870,7 @@ ZEND_FUNCTION(zstd_uncompress_add)
     ZSTD_inBuffer in = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
     size_t res = 1;
     const size_t grow = ZSTD_DStreamOutSize();
+    const size_t small_limit = 2 * 1024;
     size_t reserve = grow;
 #ifdef ZSTR_MAX_LEN
     const size_t max_len = ZSTR_MAX_LEN;
@@ -886,7 +887,21 @@ ZEND_FUNCTION(zstd_uncompress_add)
             ZSTD_WARNING("uncompressed data is too large");
             RETURN_FALSE;
         }
-        smart_str_alloc(&out, reserve, 0);
+        /* A chunk may start mid-frame. Only use the header as a hint to
+         * shrink the first allocation and let the decoder grow it as needed. */
+        uint64_t hint = 0;
+        if (!out.s && in.size >= 6 && in.size <= ZSTD_COMPRESSBOUND(small_limit) &&
+            memcmp(in.src, "\x28\xb5\x2f\xfd", 4) == 0) {
+            hint = ZSTD_getFrameContentSize(in.src, in.size);
+        }
+        if (hint > 0 && hint <= small_limit) {
+            reserve = (size_t)hint;
+            out.a = reserve;
+            out.s = zend_string_alloc(reserve, 0);
+            ZSTR_LEN(out.s) = 0;
+        } else {
+            smart_str_alloc(&out, reserve, 0);
+        }
         ZSTD_outBuffer dst = { ZSTR_VAL(out.s) + len, reserve, 0 };
         res = ZSTD_decompressStream(ctx->dctx, &dst, &in);
         if (ZSTD_isError(res)) {
@@ -897,7 +912,9 @@ ZEND_FUNCTION(zstd_uncompress_add)
         ZSTR_LEN(out.s) += dst.pos;
         pending = dst.pos == dst.size;
         /* Bound unused space on the last write of each add call. */
-        if (dst.pos == reserve && reserve < 4 * grow) {
+        if (reserve < grow) {
+            reserve = grow;
+        } else if (dst.pos == reserve && reserve < 4 * grow) {
             reserve += grow;
         }
     }

@@ -154,6 +154,7 @@
     <file name="info.phpt" role="test" />
     <file name="memory_001.phpt" role="test" />
     <file name="memory_002.phpt" role="test" />
+    <file name="memory_003.phpt" role="test" />
     <file name="named_args.phpt" role="test" />
     <file name="ob_001.phpt" role="test" />
     <file name="ob_002.phpt" role="test" />
