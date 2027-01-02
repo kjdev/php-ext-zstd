@@ -130,6 +130,7 @@
     <file name="alias.phpt" role="test" />
     <file name="apcu_serializer.phpt" role="test" />
     <file name="apcu_serializer_large.phpt" role="test" />
+    <file name="compress_large_memory.phpt" role="test" />
     <file name="compress_small.phpt" role="test" />
     <file name="compress_small_memory.phpt" role="test" />
     <file name="data.dic" role="test" />
