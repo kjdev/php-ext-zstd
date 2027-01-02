@@ -508,7 +508,7 @@ static void php_zstd_compress(zval *return_value, zend_string *input,
     }
 
     php_zstd_context_init(&ctx);
-    if (php_zstd_context_create_compress(&ctx, level, dict) != SUCCESS) {
+    if (php_zstd_context_prepare_compress(&ctx, level, dict) != SUCCESS) {
         php_zstd_context_free(&ctx);
         RETURN_FALSE;
     }
@@ -517,19 +517,27 @@ static void php_zstd_compress(zval *return_value, zend_string *input,
     ctx.input.size = ZSTR_LEN(input);
     ctx.input.pos = 0;
 
+    const size_t chunk = ZSTD_CStreamOutSize();
     do {
-        ctx.output.pos = 0;
-        result = ZSTD_compressStream2(ctx.cctx, &ctx.output,
-                                      &ctx.input, ZSTD_e_end);
+        size_t len = out.s ? ZSTR_LEN(out.s) : 0;
+        smart_str_alloc(&out, chunk, 0);
+        ZSTD_outBuffer dst = { ZSTR_VAL(out.s) + len, chunk, 0 };
+        result = ZSTD_compressStream2(ctx.cctx, &dst, &ctx.input, ZSTD_e_end);
         if (ZSTD_isError(result)) {
             ZSTD_WARNING("%s", ZSTD_getErrorName(result));
             smart_str_free(&out);
             php_zstd_context_free(&ctx);
             RETURN_FALSE;
         }
-        smart_str_appendl(&out, ctx.output.dst, ctx.output.pos);
+        ZSTR_LEN(out.s) += dst.pos;
     } while (result > 0);
 
+#if PHP_VERSION_ID < 80200
+    /* smart_str_extract() keeps the unused reservation before PHP 8.2. */
+    if (out.s) {
+        out.s = zend_string_realloc(out.s, ZSTR_LEN(out.s), 0);
+    }
+#endif
     RETVAL_STR(smart_str_extract(&out));
 
     php_zstd_context_free(&ctx);
