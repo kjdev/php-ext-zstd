@@ -604,12 +604,19 @@ php_zstd_uncompress_stream(zval *return_value, zend_string *input,
     }
 
     ZSTD_inBuffer src = { ZSTR_VAL(input), ZSTR_LEN(input), 0 };
+    /* Let libzstd decode a complete single-segment frame (bit 5) in one pass.
+     * Bound the initial allocation by both the input length and 2 MiB. */
+    if (size > chunk && size <= 2 * 1024 * 1024 && size <= src.size &&
+        (ZSTR_VAL(input)[4] & 0x20) &&
+        ZSTD_findFrameCompressedSize(src.src, src.size) == src.size) {
+        capacity = (size_t)size;
+    }
+
     /* The decoder may still hold output after consuming all of its input. */
     int pending = 0;
     while (src.pos < src.size || pending) {
         size_t len = out.s ? ZSTR_LEN(out.s) : 0;
-        /* Grow only after filling the previous buffer. The frame header
-         * can reduce the reservation, never increase it. */
+        /* Limit each reservation to the remaining known output size. */
         size_t reserve = capacity;
         if (size > len && size - len < reserve) {
             reserve = (size_t)(size - len);
